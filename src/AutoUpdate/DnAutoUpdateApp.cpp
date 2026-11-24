@@ -92,7 +92,7 @@ BOOL CDnAutoUpdateApp::InitInstance()
     CWinApp::InitInstance();
     AfxEnableControlContainer();
 
-    SetRegistryKey(_T("로컬 응용 프로그램 마법사로 생성된 응용 프로그램"));
+    SetRegistryKey(_T("DragonNest AutoUpdate"));
 
     if (ParseCommandLineArgs(m_lpCmdLine, g_strPatchUrl, g_strClientPath, g_vecPatchList)) {
         CDnAutoUpdateDlg dlg;

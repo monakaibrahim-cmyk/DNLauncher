@@ -2,6 +2,7 @@
 
 #include <afxwin.h>
 #include <wininet.h>
+#include "../Common/CriticalSection.h"
 
 /**
  * @brief HTTP file downloader with Range resume and .MD5 sidecar verification.
@@ -25,11 +26,18 @@ public:
     virtual ~CHttpDownload();
 
     void Reset();
+    void RequestStop();
+    void SetPaused(BOOL bPaused);
     int DownloadFile(HINTERNET hSession, CString strUrl, CString strSavePath);
     DWORD GetHttpFileSize(HINTERNET hSession, CString strUrl);
     BOOL CheckMD5();
 
     static BOOL DelFile(LPCTSTR szFilePath);
+
+private:
+    void SetActiveHandle(HINTERNET hFile);
+    void CloseActiveHandle();
+    BOOL FetchMd5String(const CString& strMd5Url, CString& strOutHex);
 
 public:
     HINTERNET m_hInternetFile;       // +0x04 (0x0044C81C)
@@ -41,7 +49,9 @@ public:
     CString   m_strDownloadFilePath; // +0x1C (0x0044C834)
     float     m_fDownloadRate;       // +0x20 (0x0044C838) KB/s
     float     m_fPercent;            // +0x24 (0x0044C83C) 0..100
-    BOOL      m_bStop;               // +0x28 (0x0044C840)
+    volatile LONG m_bStop;           // +0x28 (0x0044C840)
+    volatile LONG m_bPaused;
+    CSyncLock m_csHandle;
 };
 
 extern CHttpDownload g_HttpDownload;

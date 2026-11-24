@@ -9,17 +9,17 @@
 #undef APSTUDIO_READONLY_SYMBOLS
 
 /////////////////////////////////////////////////////////////////////////////
-// Korean resources (LANG_KOREAN, SUBLANG_DEFAULT = 1042)
+// English (U.S.) resources (LANG_ENGLISH, SUBLANG_ENGLISH_US = 1033)
 
-#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_KOR)
-LANGUAGE LANG_KOREAN, SUBLANG_DEFAULT
+#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_ENU)
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
 /////////////////////////////////////////////////////////////////////////////
 //
 // Icon
 //
 
-IDR_MAINFRAME           ICON                    "assets/autoupdate/128.ico"
+IDR_MAINFRAME           ICON                    "assets/autoupdate/icon.ico"
 
 /////////////////////////////////////////////////////////////////////////////
 //
@@ -76,29 +76,28 @@ VS_VERSION_INFO VERSIONINFO
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
-        BLOCK "041203b5"
+        BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "TODO: <회사 이름>"
-            VALUE "FileDescription", "TODO: <파일 설명>"
+            VALUE "CompanyName", "EYEDENTITY GAMES. Inc."
+            VALUE "FileDescription", "DragonNest AutoUpdate"
             VALUE "FileVersion", "1.0.0.1"
             VALUE "InternalName", "DnAutoUpdate.exe"
-            VALUE "LegalCopyright", "TODO: (c) <회사 이름>.  All rights reserved."
+            VALUE "LegalCopyright", "EYEDENTITY GAMES. Inc. All rights reserved."
             VALUE "OriginalFilename", "DnAutoUpdate.exe"
-            VALUE "ProductName", "TODO: <제품 이름>"
+            VALUE "ProductName", "DragonNest AutoUpdate"
             VALUE "ProductVersion", "1.0.0.1"
         END
     END
     BLOCK "VarFileInfo"
     BEGIN
-        VALUE "Translation", 0x412, 949
+        VALUE "Translation", 0x409, 1252
     END
 END
 
-#endif    // Korean resources
+#endif    // English (U.S.) resources
 /////////////////////////////////////////////////////////////////////////////
 
-/////////////////////////////////////////////////////////////////////////////
-// English (U.S.) Manifest (LANG_ENGLISH, SUBLANG_ENGLISH_US = 1033)
+// Manifest (LANG_ENGLISH, SUBLANG_ENGLISH_US = 1033)
 
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 1                       RT_MANIFEST             "assets/autoupdate/DnAutoUpdate.manifest"
@@ -113,8 +112,8 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 #define _AFX_NO_TRACKER_RESOURCES
 #define _AFX_NO_PROPERTY_RESOURCES
 
-#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_KOR)
-LANGUAGE 18, 1
+#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_ENU)
+LANGUAGE 9, 1
 #include "afxres.rc"
 #endif
 /////////////////////////////////////////////////////////////////////////////

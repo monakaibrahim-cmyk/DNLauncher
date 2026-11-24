@@ -44,7 +44,7 @@ protected:
     virtual UINT GetXmlResourceId() const;
     virtual void ApplyControlLayout();
     virtual void ApplyControlSkins();
-    virtual void ApplyLocalizedText();
+    virtual void ApplyDialogText();
     virtual void LaunchGameClient();
 
     bool LoadBackgroundPng(UINT nBaseResId);
@@ -67,6 +67,7 @@ protected:
     afx_msg void OnLButtonUp(UINT nFlags, CPoint point);
     afx_msg void OnMouseMove(UINT nFlags, CPoint point);
     afx_msg HCURSOR OnQueryDragIcon();
+    afx_msg BOOL OnSetCursor(CWnd* pWnd, UINT nHitTest, UINT message);
     afx_msg void OnTimer(UINT_PTR nIDEvent);
     afx_msg LRESULT OnPatchStatus(WPARAM wParam, LPARAM lParam);
 
@@ -78,6 +79,7 @@ protected:
     afx_msg void OnBnClickedWinMinimize();
     afx_msg void OnBnClickedDx9();
     afx_msg void OnBnClickedDx11();
+    afx_msg void OnStnClickedHomepageLink();
 
     DECLARE_MESSAGE_MAP()
 
@@ -113,6 +115,13 @@ protected:
     CColorStatic m_StaticDownloadPercentage;
     CColorStatic m_StaticDownloadState;
     CColorStatic m_StaticDirectStart;
+    CColorStatic m_StaticLabelFileName;
+    CColorStatic m_StaticLabelFileSize;
+    CColorStatic m_StaticLabelTimeLeft;
+    CColorStatic m_StaticLabelCurrentInfo;
+    CColorStatic m_StaticHomepageLink;
+    CColorStatic m_StaticLabelTotalFile;
+    CColorStatic m_StaticLabelCurrentFile;
 
     bool m_bPatching;
     bool m_bPatchComplete;

@@ -30,7 +30,7 @@ CDnOptionData::CDnOptionData()
     , m_nTextureQuality(0)
     , m_nWindowMode(0)
     , m_bVSync(FALSE)
-    , m_nLanguageID(0)
+    , m_nLanguageID(0x09)
     , m_bUseDX11(FALSE)
 {
     ApplyDefaultResolution();
@@ -122,7 +122,8 @@ void CDnOptionData::EnumerateDisplayModes()
     dm.dmSize = sizeof(dm);
     for (DWORD i = 0; ::EnumDisplaySettings(NULL, i, &dm); ++i)
     {
-        if (dm.dmBitsPerPel == 32 && dm.dmPelsWidth >= 1024 && dm.dmPelsHeight >= 768)
+        if (dm.dmBitsPerPel == 32 && dm.dmPelsWidth >= 1024 && dm.dmPelsHeight >= 720 &&
+            (static_cast<float>(dm.dmPelsHeight) / static_cast<float>(dm.dmPelsWidth)) > 0.5f)
         {
             SResolutionMode mode(static_cast<int>(dm.dmPelsWidth), static_cast<int>(dm.dmPelsHeight));
             if (std::find(m_vecResolutionList.begin(), m_vecResolutionList.end(), mode) == m_vecResolutionList.end())
@@ -138,11 +139,11 @@ void CDnOptionData::EnumerateDisplayModes()
     {
         const int cx = ::GetSystemMetrics(SM_CXSCREEN);
         const int cy = ::GetSystemMetrics(SM_CYSCREEN);
-        if (cx >= 1024 && cy >= 768)
+        if (cx >= 1024 && cy >= 720)
         {
             m_vecResolutionList.push_back(SResolutionMode(cx, cy));
         }
-        if (m_nWidth >= 1024 && m_nHeight >= 768)
+        if (m_nWidth >= 1024 && m_nHeight >= 720)
         {
             SResolutionMode def(m_nWidth, m_nHeight);
             if (std::find(m_vecResolutionList.begin(), m_vecResolutionList.end(), def) == m_vecResolutionList.end())
@@ -200,7 +201,6 @@ bool CDnOptionData::ParseConfigLine(const char* szKey, const char* szValue)
     if (_stricmp(szKey, "LanguageID") == 0)
     {
         m_nLanguageID = atoi(szValue);
-        CDnPatchInfo::GetInstance().SetLanguage(static_cast<LANGID>(m_nLanguageID));
         return true;
     }
     if (_stricmp(szKey, "UseDX11") == 0)
@@ -220,9 +220,8 @@ bool CDnOptionData::LoadConfig(const TCHAR* szConfigPath)
         ? CString(szConfigPath)
         : GetDefaultConfigPath();
 
-    CStringA strPathA(CW2A(strPath, CP_ACP));
     FILE* fp = NULL;
-    if (fopen_s(&fp, strPathA.GetString(), "rt") != 0 || fp == NULL)
+    if (_tfopen_s(&fp, strPath.GetString(), _T("rt")) != 0 || fp == NULL)
     {
         ApplyDefaultResolution();
         return false;
@@ -270,7 +269,7 @@ bool CDnOptionData::LoadConfig(const TCHAR* szConfigPath)
     {
         ApplyDefaultResolution();
     }
-    if (m_nWidth < 1024)
+    if (m_nWidth < 1024 || m_nHeight < 720)
     {
         m_nWidth = 1024;
         m_nHeight = 768;
@@ -291,9 +290,8 @@ bool CDnOptionData::SaveConfig(const TCHAR* szConfigPath) const
         EnsureDirectoryRecursive(strPath.Left(slash));
     }
 
-    CStringA strPathA(CW2A(strPath, CP_ACP));
     FILE* fp = NULL;
-    if (fopen_s(&fp, strPathA.GetString(), "wt") != 0 || fp == NULL)
+    if (_tfopen_s(&fp, strPath.GetString(), _T("wt")) != 0 || fp == NULL)
     {
         return false;
     }

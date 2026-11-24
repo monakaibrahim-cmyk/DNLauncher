@@ -40,6 +40,7 @@ protected:
     afx_msg void OnClose();
     afx_msg void OnWindowPosChanging(WINDOWPOS* lpwndpos);
     afx_msg LRESULT OnTrayNotification(WPARAM wParam, LPARAM lParam);
+    afx_msg LRESULT OnDownloadCompleteMsg(WPARAM wParam, LPARAM lParam);
     afx_msg void OnBnClickedPause();
     afx_msg void OnBnClickedResume();
     afx_msg void OnBnClickedExit();

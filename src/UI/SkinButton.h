@@ -90,7 +90,7 @@ protected:
 };
 
 /**
- * @brief Persistent selection skin button variant used for DX9/DX11 and ENG/VNM toggles.
+ * @brief Persistent selection skin button variant used for DX9/DX11 toggles.
  */
 class CCustomSkinButton : public CxSkinButton
 {

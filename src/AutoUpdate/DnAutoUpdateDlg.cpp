@@ -7,6 +7,10 @@
 #define NIIF_USER 0x00000004
 #endif
 
+#ifndef WM_AUTOUPDATE_COMPLETE
+#define WM_AUTOUPDATE_COMPLETE (WM_APP + 1)
+#endif
+
 CDnAutoUpdateDlg* g_pAutoUpdateDlg     = NULL; // 0x0044C748
 int               g_nCurrentPatchCount = 0;    // 0x0044C74C
 CString           g_strPatchUrl;               // 0x0044C7FC
@@ -23,6 +27,7 @@ BEGIN_MESSAGE_MAP(CDnAutoUpdateDlg, CDialog)
     ON_WM_CLOSE()
     ON_WM_WINDOWPOSCHANGING()
     ON_MESSAGE(WM_TRAYICON_NOTIFY, &CDnAutoUpdateDlg::OnTrayNotification)
+    ON_MESSAGE(WM_AUTOUPDATE_COMPLETE, &CDnAutoUpdateDlg::OnDownloadCompleteMsg)
     ON_COMMAND(ID_MENU_EXIT, &CDnAutoUpdateDlg::OnBnClickedExit)
     ON_COMMAND(ID_MENU_PAUSE, &CDnAutoUpdateDlg::OnBnClickedPause)
     ON_COMMAND(ID_MENU_RESUME, &CDnAutoUpdateDlg::OnBnClickedResume)
@@ -70,11 +75,23 @@ void CDnAutoUpdateDlg::DoDataExchange(CDataExchange* pDX)
 // ---------------------------------------------------------------------------
 // 0x00403B00: CDnAutoUpdateDlg::DownloadThreadProc
 // ---------------------------------------------------------------------------
-UINT __cdecl CDnAutoUpdateDlg::DownloadThreadProc(LPVOID /*pParam*/)
+UINT __cdecl CDnAutoUpdateDlg::DownloadThreadProc(LPVOID pParam)
 {
-    HINTERNET hSession = ::InternetOpen(NULL, INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
+    CDnAutoUpdateDlg* pDlg = static_cast<CDnAutoUpdateDlg*>(pParam);
+    HINTERNET hSession = ::InternetOpen(_T("DNAutoUpdate"), INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
     if (hSession == NULL) {
+        if (pDlg != NULL && ::IsWindow(pDlg->GetSafeHwnd())) {
+            ::PostMessage(pDlg->GetSafeHwnd(), WM_AUTOUPDATE_COMPLETE, CHttpDownload::DOWNLOAD_ERROR, 0);
+        }
         return 0;
+    }
+
+    CString strClientDir = g_strClientPath;
+    if (!strClientDir.IsEmpty()) {
+        TCHAR chLast = strClientDir[strClientDir.GetLength() - 1];
+        if (chLast != _T('\\') && chLast != _T('/')) {
+            strClientDir += _T('\\');
+        }
     }
 
     int nResult   = CHttpDownload::DOWNLOAD_ERROR;
@@ -97,7 +114,7 @@ UINT __cdecl CDnAutoUpdateDlg::DownloadThreadProc(LPVOID /*pParam*/)
         strFullUrl.Format(_T("%sPatch%08d.pak"), static_cast<LPCTSTR>(strBaseUrl), nPatchVer);
 
         CString strSavePath;
-        strSavePath.Format(_T("%sPatch%08d.pak"), static_cast<LPCTSTR>(g_strClientPath), nPatchVer);
+        strSavePath.Format(_T("%sPatch%08d.pak"), static_cast<LPCTSTR>(strClientDir), nPatchVer);
 
         g_nCurrentPatchCount = i + 1;
         g_strPatchFileName   = strSavePath;
@@ -121,8 +138,8 @@ UINT __cdecl CDnAutoUpdateDlg::DownloadThreadProc(LPVOID /*pParam*/)
 
     ::InternetCloseHandle(hSession);
 
-    if (g_pAutoUpdateDlg != NULL) {
-        g_pAutoUpdateDlg->OnDownloadComplete(nResult);
+    if (pDlg != NULL && ::IsWindow(pDlg->GetSafeHwnd())) {
+        ::PostMessage(pDlg->GetSafeHwnd(), WM_AUTOUPDATE_COMPLETE, static_cast<WPARAM>(nResult), 0);
     }
 
     return 0;
@@ -155,7 +172,11 @@ BOOL CDnAutoUpdateDlg::OnInitDialog()
 
     m_menuTray.LoadMenu(IDR_MENU_TRAY);
 
-    m_pDownloadThread = AfxBeginThread(DownloadThreadProc, this, 0, 0, 0, NULL);
+    m_pDownloadThread = AfxBeginThread(DownloadThreadProc, this, THREAD_PRIORITY_NORMAL, 0, CREATE_SUSPENDED, NULL);
+    if (m_pDownloadThread != NULL) {
+        m_pDownloadThread->m_bAutoDelete = FALSE;
+        m_pDownloadThread->ResumeThread();
+    }
     SetTimer(1, 500, NULL);
 
     return TRUE;
@@ -231,9 +252,12 @@ void CDnAutoUpdateDlg::OnWindowPosChanging(WINDOWPOS* lpwndpos)
 // ---------------------------------------------------------------------------
 void CDnAutoUpdateDlg::OnDestroy()
 {
+    KillTimer(1);
     if (m_pDownloadThread != NULL) {
-        g_HttpDownload.m_bStop = TRUE;
-        ::WaitForSingleObject(m_pDownloadThread->m_hThread, INFINITE);
+        g_HttpDownload.RequestStop();
+        ::WaitForSingleObject(m_pDownloadThread->m_hThread, 5000);
+        delete m_pDownloadThread;
+        m_pDownloadThread = NULL;
     }
     ::Shell_NotifyIcon(NIM_DELETE, &m_nid);
     CDialog::OnDestroy();
@@ -265,13 +289,19 @@ LRESULT CDnAutoUpdateDlg::OnTrayNotification(WPARAM /*wParam*/, LPARAM lParam)
     return 1;
 }
 
+LRESULT CDnAutoUpdateDlg::OnDownloadCompleteMsg(WPARAM wParam, LPARAM /*lParam*/)
+{
+    OnDownloadComplete(static_cast<int>(wParam));
+    return 0;
+}
+
 // ---------------------------------------------------------------------------
 // 0x004045C0: CDnAutoUpdateDlg::OnBnClickedPause
 // ---------------------------------------------------------------------------
 void CDnAutoUpdateDlg::OnBnClickedPause()
 {
     if (m_pDownloadThread != NULL) {
-        ::SuspendThread(m_pDownloadThread->m_hThread);
+        g_HttpDownload.SetPaused(TRUE);
     }
 }
 
@@ -281,7 +311,7 @@ void CDnAutoUpdateDlg::OnBnClickedPause()
 void CDnAutoUpdateDlg::OnBnClickedResume()
 {
     if (m_pDownloadThread != NULL) {
-        ::ResumeThread(m_pDownloadThread->m_hThread);
+        g_HttpDownload.SetPaused(FALSE);
     }
 }
 

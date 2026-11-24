@@ -11,7 +11,7 @@
 /////////////////////////////////////////////////////////////////////////////
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
-IDI_LAUNCHER_MAIN       ICON                    "assets/ico/icon_50.ico"
+IDI_LAUNCHER_MAIN       ICON                    "assets/ico/icon.ico"
 
 5018                    BITMAP                  "assets/bmp/5018.bmp"
 5019                    BITMAP                  "assets/bmp/5019.bmp"
@@ -41,38 +41,10 @@ IDI_LAUNCHER_MAIN       ICON                    "assets/ico/icon_50.ico"
 5023                    JPG                     "assets/jpg/5023.jpg"
 5024                    JPG                     "assets/jpg/5024.jpg"
 5025                    JPG                     "assets/jpg/5025.jpg"
-5026                    JPG                     "assets/jpg/5026.jpg"
-5027                    JPG                     "assets/jpg/5027.jpg"
-5028                    JPG                     "assets/jpg/5028.jpg"
-5029                    JPG                     "assets/jpg/5029.jpg"
-5030                    JPG                     "assets/jpg/5030.jpg"
-5031                    JPG                     "assets/jpg/5031.jpg"
 5034                    JPG                     "assets/jpg/5034.jpg"
 5035                    JPG                     "assets/jpg/5035.jpg"
 5036                    JPG                     "assets/jpg/5036.jpg"
-15001                   JPG                     "assets/jpg/15001.jpg"
-15002                   JPG                     "assets/jpg/15002.jpg"
-15003                   JPG                     "assets/jpg/15003.jpg"
-15004                   JPG                     "assets/jpg/15004.jpg"
-15005                   JPG                     "assets/jpg/15005.jpg"
-15006                   JPG                     "assets/jpg/15006.jpg"
-15007                   JPG                     "assets/jpg/15007.jpg"
-15008                   JPG                     "assets/jpg/15008.jpg"
-15009                   JPG                     "assets/jpg/15009.jpg"
-15010                   JPG                     "assets/jpg/15010.jpg"
-15011                   JPG                     "assets/jpg/15011.jpg"
-15012                   JPG                     "assets/jpg/15012.jpg"
-15013                   JPG                     "assets/jpg/15013.jpg"
-15014                   JPG                     "assets/jpg/15014.jpg"
-15015                   JPG                     "assets/jpg/15015.jpg"
-15020                   JPG                     "assets/jpg/15020.jpg"
-15021                   JPG                     "assets/jpg/15021.jpg"
-15022                   JPG                     "assets/jpg/15022.jpg"
-15023                   JPG                     "assets/jpg/15023.jpg"
-15024                   JPG                     "assets/jpg/15024.jpg"
-15025                   JPG                     "assets/jpg/15025.jpg"
 5000                    PNG                     "assets/png/5000.png"
-15000                   PNG                     "assets/png/15000.png"
 17000                   XML                     "assets/xml/17000.xml"
 17001                   XML                     "assets/xml/17001.xml"
 17002                   XML                     "assets/xml/17002.xml"
@@ -105,9 +77,6 @@ BEGIN
     CONTROL         "HomePage Link", 7033, "Static", 0x50020100, 234, 171, 70, 8, 0x00000020
     CONTROL         "Total File", 7034, "Static", 0x50020100, 214, 171, 70, 8, 0x00000020
     CONTROL         "Current File", 7035, "Static", 0x50020100, 224, 171, 70, 8, 0x00000020
-    CONTROL         "Select Language", 7038, "Static", 0x50020002, 7, 61, 70, 8, 0x00000020
-    CONTROL         "ENG", 7036, "Button", 0x50010000, 256, 116, 50, 14
-    CONTROL         "VNM", 7037, "Button", 0x50010000, 256, 116, 50, 14
     CONTROL         "DX9", 3005, "Button", 0x50010000, 197, 42, 50, 14
     CONTROL         "DX11", 3006, "Button", 0x50010000, 197, 63, 50, 14
 END
@@ -176,11 +145,6 @@ END
 #ifndef NO_ADMIN_MANIFEST
 1                       RT_MANIFEST             "assets/manifest/DnLauncher.manifest"
 #endif
-
-/////////////////////////////////////////////////////////////////////////////
-// Korean resources (LANG_KOREAN, SUBLANG_KOREAN = 1042)
-/////////////////////////////////////////////////////////////////////////////
-LANGUAGE LANG_KOREAN, SUBLANG_KOREAN
 
 101 DIALOGEX 0, 0, 186, 93
 STYLE 0x80C800C8
@@ -259,74 +223,11 @@ BEGIN
     1057     "Installation"
     1058     "Total"
     1059     "Current"
-    1060     "Choose your language:"
     1061     "Fullscreen"
     1062     "Window"
     1063     "Borderless Window"
-    11000    "DragonNest Launcher"
-    11001    "Lỗi khởi động launcher.(E:%d)"
-    11002    "Game đang chạy."
-    11003    "Phiên bản DirectX(%s) của hệ thống hiện tại đã quá cũ.\n\nHãy cài phiên bản mới hơn phù hợp với trò chơi."
-    11004    "Không thể mở danh sách cấu hình cập nhật."
-    11005    "Đang xác nhận phiên bản cập nhật…"
-    11006    "Lỗi trong việc tải cập nhật."
-    11007    "Đang tải dữ liệu cập nhật…"
-    11008    "Lỗi trong việc tải dữ liệu cập nhật."
-    11009    "Đang kiểm tra dữ liệu cập nhật…"
-    11010    "Lỗi trong khi kiểm tra dữ liệu cập nhật."
-    11011    "Đang cài đặt dữ liệu cập nhật…"
-    11012    "Lỗi trong việc cài đặt dữ liệu."
-    11013    "Dữ liệu bị lỗi. Hãy cài đặt lại game."
-    11014    "Quá trình cập nhật hoàn tất."
-    11015    "Quá trình cập nhật bị lỗi."
-    11016    "Đã dừng quá trình cập nhật."
-    11017    "Lỗi trong việc xóa dữ liệu. Hãy khởi động lại game launcher."
-    11018    "Lỗi trong việc copy dữ liệu."
-    11019    "Không thể mở danh sách tình trạng bản cập nhật."
-    11020    "Lỗi cập nhật launcher."
-    11021    "Bạn có muốn dừng việc cập nhật?"
-    11022    "Thấp"
-    11023    "Trung bình"
-    11024    "Cao"
-    11025    "Cao nhất"
-    11026    "Tên tập tin"
-    11027    "Thời gian còn lại: %d Giờ %d Phút %d Giây"
-    11028    "Thời gian còn lại: %d Phút %d Giây"
-    11029    "Thời gian còn lại: %d Giây"
-    11030    "Thời gian còn lại"
-    11031    "Dung lượng tập tin"
-    11032    "Dragon Nest"
-    11033    "Chế độ cửa sổ"
-    11034    "Tùy chọn"
-    11035    "Độ phân giải"
-    11036    "Áp dụng"
-    11037    "Bỏ"
-    11038    "Chất lương đồ họa"
-    11039    "Ngay lập tức khởi động game sau khi hoàn thành cập nhật"
-    11040    "Bản cập nhật đã được thêm vào Registry."
-    11041    "Bản cập nhật đã được thay đổi trong Registry."
-    11042    "Chương trình đang chạy."
-    11043    "Bạn có muốn thoát khỏi launcher?"
-    11044    "Máy tính của bạn hiện tại không đủ RAM.\nBạn nên có ít nhất 1Gb RAM để đáp ứng với trò chơi.\nKhông thể khởi động với cấu hình thấp hơn."
-    11045    "Chất lượng kiến trúc"
-    11046    "V-Sync"
-    11047    "DragonNest Launcher Initialize"
-    11048    "Bạn có muốn thoát khỏi game không?"
-    11049    "Máy chủ được chọn hiện tại:"
-    11050    "Nhấp chuột vào “Chọn máy chủ” để đổi máy chủ."
-    11052    "Bạn có muốn cấp nhật?"
-    11053    "Hãy chọn máy chủ của bạn."
-    11054    "Tình trạng"
-    11055    "Về trang chủ"
-    11056    "Tiến trình"
-    11057    "Cài đặt"
-    11058    "Tổng"
-    11059    "Hiện tại"
-    11060    "Hãy chọn ngôn ngữ:"
 END
 
-// Standard English MFC resources under LANGUAGE LANG_KOREAN, SUBLANG_KOREAN (1042):
-// Yields 131/131 exact match with VC++ 8.0 afxres.rc; 124/131 with VS 2026 afxres.rc (7 MFC string blocks changed post-VC8).
 #ifndef NO_MFC_AFXRES
 #define _AFX_NO_SPLITTER_RESOURCES
 #define _AFX_NO_TRACKER_RESOURCES

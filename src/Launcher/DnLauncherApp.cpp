@@ -5,7 +5,6 @@
 #include "resource.h"
 #include "Common/LogWnd.h"
 #include "Launcher/DnFIrstPatchDlg.h"
-#include "Launcher/DnLauncherDlgSG.h"
 #include "Launcher/DnRegionConfig.h"
 #include "Launcher/DnOptionData.h"
 #include "Patcher/DnPatchInfo.h"
@@ -20,7 +19,7 @@
 namespace
 {
 const TCHAR* const kLauncherMutexName = _T("_DragonNest Launcher");
-const DWORD kMinDirectXVersion = 0x00090003; // 9.0c
+const DWORD kMinDirectXVersion = 0x00090000; // DirectX 9.0
 
 CString LoadAppString(UINT nBaseId, const TCHAR* szFallback)
 {
@@ -130,8 +129,9 @@ bool CDnLauncherApp::CheckDirectXVersion(CString& strOutVersion)
                     }
                     ::VariantClear(&var);
 
-                    const DWORD dwLetterVal = (cLetter >= _T('a') && cLetter <= _T('z'))
-                        ? static_cast<DWORD>(cLetter - _T('a') + 1)
+                    const TCHAR cLower = static_cast<TCHAR>(_totlower(cLetter));
+                    const DWORD dwLetterVal = (cLower >= _T('a') && cLower <= _T('z'))
+                        ? static_cast<DWORD>(cLower - _T('a') + 1)
                         : 0;
                     const DWORD dwPacked = (dwMajor << 16) | (dwMinor << 8) | dwLetterVal;
                     if (dwMajor > 0)
@@ -150,13 +150,27 @@ bool CDnLauncherApp::CheckDirectXVersion(CString& strOutVersion)
                     pRoot->Release();
                     pDxDiagProvider->Release();
 
-                    LogWnd::TraceLog(_T("DirectX Version (%u) (%s)"), dwPacked, strOutVersion.GetString());
-                    return dwPacked >= kMinDirectXVersion;
+                    if (dwMajor > 0)
+                    {
+                        LogWnd::TraceLog(_T("DirectX Version (%u) (%s)"), dwPacked, strOutVersion.GetString());
+                        return dwPacked >= kMinDirectXVersion;
+                    }
                 }
-                pRoot->Release();
+                else
+                {
+                    pRoot->Release();
+                    pDxDiagProvider->Release();
+                }
+            }
+            else
+            {
+                pDxDiagProvider->Release();
             }
         }
-        pDxDiagProvider->Release();
+        else
+        {
+            pDxDiagProvider->Release();
+        }
     }
 #endif
 
@@ -176,10 +190,20 @@ void CDnLauncherApp::RemoveUsedFile()
     CString baseDir = CDnPatchInfo::GetInstance().m_strClientPath;
     baseDir.TrimRight(_T("\\/"));
     CString strTmp = baseDir + _T("\\dnlauncher.tmp");
-    if (::GetFileAttributes(strTmp) != INVALID_FILE_ATTRIBUTES)
+    DWORD dwAttr = ::GetFileAttributes(strTmp);
+    if (dwAttr != INVALID_FILE_ATTRIBUTES)
     {
-        for (int attempt = 0; attempt < 5; ++attempt)
+        for (int attempt = 0; attempt < 25; ++attempt)
         {
+            dwAttr = ::GetFileAttributes(strTmp);
+            if (dwAttr == INVALID_FILE_ATTRIBUTES)
+            {
+                break;
+            }
+            if (dwAttr & FILE_ATTRIBUTE_READONLY)
+            {
+                ::SetFileAttributes(strTmp, dwAttr & ~FILE_ATTRIBUTE_READONLY);
+            }
             if (::DeleteFile(strTmp))
             {
                 break;
@@ -208,10 +232,13 @@ BOOL CDnLauncherApp::InitInstance()
     m_hInstanceMutex = ::CreateMutex(NULL, TRUE, kLauncherMutexName);
     if (m_hInstanceMutex != NULL && ::GetLastError() == ERROR_ALREADY_EXISTS)
     {
+        ::CloseHandle(m_hInstanceMutex);
+        m_hInstanceMutex = NULL;
         CString strAlready = LoadAppString(1042, _T("The program is already running."));
         AfxMessageBox(strAlready, MB_ICONINFORMATION | MB_OK);
         return FALSE;
     }
+    CDnPatchInfo::GetInstance().SetInstanceMutex(m_hInstanceMutex);
 
     if (IsProcessRunning(_T("DragonNest.exe")) || IsProcessRunning(_T("DragonNest_x64.exe")))
     {
@@ -237,18 +264,30 @@ BOOL CDnLauncherApp::InitInstance()
     CDnPatchInfo& patchInfo = CDnPatchInfo::GetInstance();
     if (!patchInfo.Init(m_lpCmdLine))
     {
+        if (patchInfo.m_nErrorCode == INIT_ERROR_PATCHCONFIGLIST_DOWNLOAD)
+        {
+            CString strLoadFail = LoadAppString(1004, _T("Unable to load patch config list."));
+            LogWnd::Log(LogWnd::LogLevel::Error, _T("%s"), strLoadFail.GetString());
+            AfxMessageBox(strLoadFail, MB_ICONERROR | MB_OK);
+        }
+
         CString strFmt = LoadAppString(1001, _T("Launcher initialization failed.(E:%d)"));
         CString strMsg;
         strMsg.Format(strFmt, patchInfo.m_nErrorCode);
+        LogWnd::Log(LogWnd::LogLevel::Error, _T("%s"), strMsg.GetString());
         AfxMessageBox(strMsg, MB_ICONERROR | MB_OK);
         return FALSE;
     }
 
-    CDnOptionData::GetInstance().LoadConfig();
-    if (!patchInfo.m_strLanguageParam.IsEmpty())
+    if (patchInfo.m_nClientVersion <= 0 || patchInfo.m_nServerVersion <= 0)
     {
-        patchInfo.SetLanguageByName(patchInfo.m_strLanguageParam);
+        CString strVerFail = LoadAppString(1006, _T("Failed to verify patch version."));
+        LogWnd::Log(LogWnd::LogLevel::Error, _T("%s (Client Ver:%d, Server Ver:%d)"),
+            strVerFail.GetString(), patchInfo.m_nClientVersion, patchInfo.m_nServerVersion);
+        AfxMessageBox(strVerFail, MB_ICONERROR | MB_OK);
     }
+
+    CDnOptionData::GetInstance().LoadConfig();
 
     RemoveUsedFile();
     LogWnd::TraceLog(_T("InitLauncher Success!"));
@@ -263,11 +302,7 @@ BOOL CDnLauncherApp::InitInstance()
 int CDnLauncherApp::ExitInstance()
 {
     LogWnd::DestroyLog();
-    if (m_hInstanceMutex != NULL)
-    {
-        ::ReleaseMutex(m_hInstanceMutex);
-        ::CloseHandle(m_hInstanceMutex);
-        m_hInstanceMutex = NULL;
-    }
+    CDnPatchInfo::GetInstance().ReleaseInstanceMutex();
+    m_hInstanceMutex = NULL;
     return CWinApp::ExitInstance();
 }

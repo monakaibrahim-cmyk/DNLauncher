@@ -31,16 +31,21 @@ struct SPackingFileInfo
     DWORD dwOriginalSize;
     DWORD dwAllocSize;
     DWORD dwOffset;
-    DWORD dwSeedModulo;  // dwCompressSize % 60 on AddFile
-    DWORD dwSeedValue;   // 0 in DNLauncher release builds
+    DWORD dwSeedValue;   // Index into ET_ENCRYPT_SEED[50] (must be < 50)
+    DWORD dwChecksum;    // 0 in release builds
     BYTE  cReserved[36];
 };
 
 #pragma pack(pop)
 
+static_assert(sizeof(SPackingFileHeader) == 0x110, "SPackingFileHeader size must be 272 bytes");
+static_assert(sizeof(SPackingFileInfo) == 0x13C, "SPackingFileInfo size must be 316 bytes");
+
 static const char PACKING_FILE_HEADER_STRING[] = "EyedentityGames Packing File 0.1";
 static const int  PACKING_FILE_VERSION         = 11;
+static const int  PACKING_FILE_NOCHECKSUM_VER  = 10;
 static const DWORD PACKING_FILE_HEADER_PAD_END = 0x400;
+static const DWORD ET_SEED_CNT                 = 50;
 
 /**
  * Optional logging hook interface used by CEtPackingFile.
@@ -99,9 +104,15 @@ public:
     bool AddFile(const char* szFileName, const char* szSrcFilePath);
     bool Remove(const char* szFileName);
 
+    int ReservePatchFile(const SPackingFileInfo* pFileInfo);
     int ReservePatchFile(CEtFileHandle* pFile);
+    bool WriteReserveFileInfo();
+    void RemoveFileInfo(int nFileIndex);
+    int FindSuitableEmptySpace(DWORD dwNeedSize) const;
+    bool PatchFileIndex(CEtFileHandle* pFileHandle, int nFileIndex, bool bSaveFileInfo = true);
     bool PatchFileData(int nFileIndex, DWORD dwOffset, const void* pData, int nSize);
     bool CancelReservePatchFile(int nFileIndex);
+    DWORD GetFileSystemSize() const;
 
     int FindFile(const char* szFileName) const;
     int GetFileCount() const { return static_cast<int>(m_vecFileInfo.size()); }
@@ -134,6 +145,6 @@ protected:
     SPackingFileHeader             m_Header;
     char                           m_szCurDir[260];
     std::vector<SPackingFileInfo>  m_vecFileInfo;
-    std::map<__int64, int>         m_mapFileIndex;
+    std::multimap<__int64, int>    m_mapFileIndex;
     CEtFileSystemLog*              m_pLog;
 };

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cstring>
 
 namespace
@@ -29,6 +30,16 @@ namespace
             str[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(str[i])));
         }
         return str;
+    }
+
+    DWORD ComputeSeedIndex(const void* pCompData, DWORD dwCompSize)
+    {
+        DWORD dwSeedKey = 0;
+        if (pCompData != nullptr && dwCompSize >= sizeof(DWORD))
+        {
+            std::memcpy(&dwSeedKey, pCompData, sizeof(DWORD));
+        }
+        return dwSeedKey % ET_SEED_CNT;
     }
 }
 
@@ -75,9 +86,15 @@ int CEtFileHandle::Read(void* pBuffer, int nSize)
 bool CEtFileHandle::ExportFile(const char* szFileName) const
 {
     const char* szTarget = (szFileName && szFileName[0] != '\0') ? szFileName : m_FileInfo.szFileName;
-    if (!szTarget || szTarget[0] == '\0' || !m_pData)
+    if (!szTarget || szTarget[0] == '\0' || (!m_pData && m_FileInfo.dwOriginalSize > 0))
     {
         return false;
+    }
+
+    DWORD dwAttr = ::GetFileAttributesA(szTarget);
+    if (dwAttr != INVALID_FILE_ATTRIBUTES && (dwAttr & FILE_ATTRIBUTE_READONLY))
+    {
+        ::SetFileAttributesA(szTarget, dwAttr & ~FILE_ATTRIBUTE_READONLY);
     }
 
     FILE* fp = nullptr;
@@ -87,7 +104,7 @@ bool CEtFileHandle::ExportFile(const char* szFileName) const
     }
 
     DWORD dwWriteSize = m_FileInfo.dwOriginalSize;
-    size_t written = std::fwrite(m_pData, 1, dwWriteSize, fp);
+    size_t written = (dwWriteSize > 0) ? std::fwrite(m_pData, 1, dwWriteSize, fp) : 0;
     std::fclose(fp);
     return written == dwWriteSize;
 }
@@ -158,7 +175,7 @@ void CEtPackingFile::NormalizePath(const char* szInput, const char* szCurDir, ch
     else if (szCurDir && szCurDir[0] != '\0')
     {
         combined = szCurDir;
-        if (combined.back() != '\\')
+        if (combined.back() != '\\' && combined.back() != '/')
         {
             combined.push_back('\\');
         }
@@ -172,6 +189,10 @@ void CEtPackingFile::NormalizePath(const char* szInput, const char* szCurDir, ch
 
     std::replace(combined.begin(), combined.end(), '/', '\\');
     std::string clean = TrimAndLowerString(combined.c_str());
+    if (!clean.empty() && clean[0] != '\\')
+    {
+        clean.insert(clean.begin(), '\\');
+    }
     strncpy_s(szOut, cchOut, clean.c_str(), _TRUNCATE);
 }
 
@@ -214,6 +235,26 @@ bool CEtPackingFile::WriteFileBytes(const void* pBuffer, DWORD dwBytes) const
     return ::WriteFile(m_hFile, pBuffer, dwBytes, &dwWritten, nullptr) != FALSE && dwWritten == dwBytes;
 }
 
+DWORD CEtPackingFile::GetFileSystemSize() const
+{
+    if (m_hFile == INVALID_HANDLE_VALUE)
+    {
+        return 0;
+    }
+
+    LARGE_INTEGER liSize = {};
+    DWORD dwDiskSize = 0;
+    if (::GetFileSizeEx(m_hFile, &liSize) && liSize.QuadPart >= 0)
+    {
+        dwDiskSize = (liSize.QuadPart > ULONG_MAX) ? ULONG_MAX : liSize.LowPart;
+    }
+
+    ULONGLONG ullLogical = static_cast<ULONGLONG>(m_Header.dwFileInfoOffset) +
+                           static_cast<ULONGLONG>(m_vecFileInfo.size()) * sizeof(SPackingFileInfo);
+    DWORD dwLogicalSize = (ullLogical > ULONG_MAX) ? ULONG_MAX : static_cast<DWORD>(ullLogical);
+    return (dwLogicalSize > dwDiskSize) ? dwLogicalSize : dwDiskSize;
+}
+
 bool CEtPackingFile::OpenFileSystem(const char* szFileName, bool bReadOnly)
 {
     CloseFileSystem();
@@ -223,7 +264,7 @@ bool CEtPackingFile::OpenFileSystem(const char* szFileName, bool bReadOnly)
     }
 
     DWORD dwAccess = bReadOnly ? GENERIC_READ : (GENERIC_READ | GENERIC_WRITE);
-    DWORD dwShare  = bReadOnly ? FILE_SHARE_READ : 0;
+    DWORD dwShare  = FILE_SHARE_READ;
     m_hFile = ::CreateFileA(szFileName, dwAccess, dwShare, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (m_hFile == INVALID_HANDLE_VALUE)
     {
@@ -243,21 +284,49 @@ bool CEtPackingFile::OpenFileSystem(const char* szFileName, bool bReadOnly)
         return false;
     }
 
-    if (m_Header.nVersion != 10 && m_Header.nVersion != 11)
+    if (m_Header.nVersion < PACKING_FILE_NOCHECKSUM_VER || m_Header.nVersion > PACKING_FILE_VERSION)
     {
         CloseFileSystem();
         return false;
     }
 
-    m_Header.bRequireHeaderWrite = 0;
-
-    if (m_Header.nFileCount > 0)
+    if (m_Header.nFileCount < 0)
     {
-        if (!SeekFile(m_Header.dwFileInfoOffset, FILE_BEGIN))
+        CloseFileSystem();
+        return false;
+    }
+
+    if (m_Header.nVersion > PACKING_FILE_NOCHECKSUM_VER)
+    {
+        // Reject incomplete/corrupt v11 archives whose header table was never finalized
+        if (m_Header.bRequireHeaderWrite != 0)
         {
             CloseFileSystem();
             return false;
         }
+        if (m_Header.nFileCount > 0 && !SeekFile(m_Header.dwFileInfoOffset, FILE_BEGIN))
+        {
+            CloseFileSystem();
+            return false;
+        }
+    }
+    else
+    {
+        // Version 10 archives do not store dwFileInfoOffset; seek backward from EOF
+        LARGE_INTEGER liBack = {};
+        LARGE_INTEGER liTablePos = {};
+        liBack.QuadPart = -static_cast<LONGLONG>(m_Header.nFileCount) * static_cast<LONGLONG>(sizeof(SPackingFileInfo));
+        if (!::SetFilePointerEx(m_hFile, liBack, &liTablePos, FILE_END) || liTablePos.QuadPart < static_cast<LONGLONG>(sizeof(SPackingFileHeader)))
+        {
+            CloseFileSystem();
+            return false;
+        }
+        m_Header.dwFileInfoOffset = liTablePos.LowPart;
+        m_Header.bRequireHeaderWrite = 0;
+    }
+
+    if (m_Header.nFileCount > 0)
+    {
         m_vecFileInfo.resize(static_cast<size_t>(m_Header.nFileCount));
         DWORD dwTableBytes = static_cast<DWORD>(m_Header.nFileCount * sizeof(SPackingFileInfo));
         if (!ReadFileBytes(m_vecFileInfo.data(), dwTableBytes))
@@ -265,9 +334,19 @@ bool CEtPackingFile::OpenFileSystem(const char* szFileName, bool bReadOnly)
             CloseFileSystem();
             return false;
         }
+
+        for (size_t i = 0; i < m_vecFileInfo.size(); ++i)
+        {
+            if (m_vecFileInfo[i].dwCompressSize > m_vecFileInfo[i].dwAllocSize)
+            {
+                CloseFileSystem();
+                return false;
+            }
+        }
     }
 
     RebuildMaps();
+    strcpy_s(m_szCurDir, sizeof(m_szCurDir), "\\");
     return true;
 }
 
@@ -289,16 +368,59 @@ bool CEtPackingFile::NewFileSystem(const char* szFileName)
     m_bReadOnly = false;
     std::memset(&m_Header, 0, sizeof(m_Header));
     strcpy_s(m_Header.szHeaderString, sizeof(m_Header.szHeaderString), PACKING_FILE_HEADER_STRING);
-    m_Header.nVersion         = PACKING_FILE_VERSION;
-    m_Header.nFileCount       = 0;
-    m_Header.dwFileInfoOffset = PACKING_FILE_HEADER_PAD_END;
-    m_Header.bRequireHeaderWrite = 1;
+    m_Header.nVersion            = PACKING_FILE_VERSION;
+    m_Header.nFileCount          = 0;
+    m_Header.dwFileInfoOffset    = PACKING_FILE_HEADER_PAD_END;
+    m_Header.bRequireHeaderWrite = 0;
 
     BYTE padBlock[PACKING_FILE_HEADER_PAD_END] = {};
     std::memcpy(padBlock, &m_Header, sizeof(SPackingFileHeader));
     if (!WriteFileBytes(padBlock, sizeof(padBlock)))
     {
         CloseFileSystem();
+        return false;
+    }
+
+    strcpy_s(m_szCurDir, sizeof(m_szCurDir), "\\");
+    return true;
+}
+
+bool CEtPackingFile::WriteReserveFileInfo()
+{
+    if (m_hFile == INVALID_HANDLE_VALUE || m_bReadOnly)
+    {
+        return false;
+    }
+
+    if (!m_Header.bRequireHeaderWrite && m_Header.nFileCount == static_cast<int>(m_vecFileInfo.size()))
+    {
+        return true;
+    }
+
+    if (m_Header.nVersion <= PACKING_FILE_NOCHECKSUM_VER)
+    {
+        m_Header.nVersion = PACKING_FILE_VERSION;
+    }
+
+    m_Header.nFileCount = static_cast<int>(m_vecFileInfo.size());
+
+    if (!m_vecFileInfo.empty())
+    {
+        if (!SeekFile(m_Header.dwFileInfoOffset, FILE_BEGIN))
+        {
+            return false;
+        }
+        if (!WriteFileBytes(
+                m_vecFileInfo.data(),
+                static_cast<DWORD>(m_vecFileInfo.size() * sizeof(SPackingFileInfo))))
+        {
+            return false;
+        }
+    }
+
+    m_Header.bRequireHeaderWrite = 0;
+    if (!SeekFile(0, FILE_BEGIN) || !WriteFileBytes(&m_Header, sizeof(SPackingFileHeader)))
+    {
         return false;
     }
 
@@ -310,33 +432,10 @@ void CEtPackingFile::CloseFileSystem()
     if (m_hFile != INVALID_HANDLE_VALUE && !m_bReadOnly)
     {
         int nVecCount = static_cast<int>(m_vecFileInfo.size());
-        if (m_Header.nFileCount != nVecCount)
+        if (m_Header.nFileCount != nVecCount || m_Header.bRequireHeaderWrite)
         {
-            if (m_Header.nVersion <= 10)
-            {
-                m_Header.bRequireHeaderWrite = 1;
-                m_Header.nVersion = PACKING_FILE_VERSION;
-            }
-            m_Header.nFileCount = nVecCount;
-            if (SeekFile(0, FILE_BEGIN))
-            {
-                WriteFileBytes(&m_Header, sizeof(SPackingFileHeader));
-            }
-        }
-
-        if (m_Header.bRequireHeaderWrite)
-        {
-            if (SeekFile(m_Header.dwFileInfoOffset, FILE_BEGIN) && !m_vecFileInfo.empty())
-            {
-                WriteFileBytes(
-                    m_vecFileInfo.data(),
-                    static_cast<DWORD>(m_vecFileInfo.size() * sizeof(SPackingFileInfo)));
-            }
-            m_Header.bRequireHeaderWrite = 0;
-            if (SeekFile(0, FILE_BEGIN))
-            {
-                WriteFileBytes(&m_Header, sizeof(SPackingFileHeader));
-            }
+            m_Header.bRequireHeaderWrite = 1;
+            WriteReserveFileInfo();
         }
     }
 
@@ -350,6 +449,7 @@ void CEtPackingFile::CloseFileSystem()
     m_mapFileIndex.clear();
     std::memset(&m_Header, 0, sizeof(m_Header));
     m_bReadOnly = false;
+    strcpy_s(m_szCurDir, sizeof(m_szCurDir), "\\");
 }
 
 void CEtPackingFile::InsertFileMap(int nVecIndex)
@@ -364,12 +464,15 @@ void CEtPackingFile::InsertFileMap(int nVecIndex)
         return;
     }
 
-    __int64 nHash = GetHashCode(info.szFileName);
-    while (m_mapFileIndex.find(nHash) != m_mapFileIndex.end())
+    char szNormalized[260] = {};
+    NormalizePath(info.szFileName, "\\", szNormalized, sizeof(szNormalized));
+    if (szNormalized[0] == '\0')
     {
-        ++nHash;
+        return;
     }
-    m_mapFileIndex[nHash] = nVecIndex;
+
+    __int64 nHash = GetHashCode(szNormalized);
+    m_mapFileIndex.insert(std::make_pair(nHash, nVecIndex));
 }
 
 void CEtPackingFile::EraseFileMap(int nVecIndex)
@@ -378,6 +481,27 @@ void CEtPackingFile::EraseFileMap(int nVecIndex)
     {
         return;
     }
+
+    const SPackingFileInfo& info = m_vecFileInfo[static_cast<size_t>(nVecIndex)];
+    if (info.szFileName[0] != '\0')
+    {
+        char szNormalized[260] = {};
+        NormalizePath(info.szFileName, "\\", szNormalized, sizeof(szNormalized));
+        if (szNormalized[0] != '\0')
+        {
+            __int64 nHash = GetHashCode(szNormalized);
+            auto range = m_mapFileIndex.equal_range(nHash);
+            for (auto it = range.first; it != range.second; ++it)
+            {
+                if (it->second == nVecIndex)
+                {
+                    m_mapFileIndex.erase(it);
+                    return;
+                }
+            }
+        }
+    }
+
     for (auto it = m_mapFileIndex.begin(); it != m_mapFileIndex.end(); ++it)
     {
         if (it->second == nVecIndex)
@@ -412,19 +536,24 @@ int CEtPackingFile::FindFile(const char* szFileName) const
     }
 
     __int64 nHash = GetHashCode(szNormalized);
-    auto it = m_mapFileIndex.find(nHash);
-    while (it != m_mapFileIndex.end())
+    auto range = m_mapFileIndex.equal_range(nHash);
+    for (auto it = range.first; it != range.second; ++it)
     {
         int idx = it->second;
         if (idx >= 0 && idx < static_cast<int>(m_vecFileInfo.size()))
         {
-            if (_stricmp(m_vecFileInfo[static_cast<size_t>(idx)].szFileName, szNormalized) == 0)
+            const SPackingFileInfo& info = m_vecFileInfo[static_cast<size_t>(idx)];
+            if (info.dwCompressSize == 0)
+            {
+                continue;
+            }
+            char szEntryNorm[260] = {};
+            NormalizePath(info.szFileName, "\\", szEntryNorm, sizeof(szEntryNorm));
+            if (_stricmp(szEntryNorm, szNormalized) == 0)
             {
                 return idx;
             }
         }
-        ++nHash;
-        it = m_mapFileIndex.find(nHash);
     }
     return -1;
 }
@@ -438,17 +567,43 @@ const SPackingFileInfo* CEtPackingFile::GetFileInfo(int nIndex) const
     return &m_vecFileInfo[static_cast<size_t>(nIndex)];
 }
 
-int CEtPackingFile::FindUnusedFileInfo(DWORD dwNeedSize) const
+int CEtPackingFile::FindSuitableEmptySpace(DWORD dwNeedSize) const
 {
+    int nMinAllocIndex = -1;
+    DWORD dwMinAllocSize = ULONG_MAX;
+
     for (int i = 0; i < static_cast<int>(m_vecFileInfo.size()); ++i)
     {
         const SPackingFileInfo& info = m_vecFileInfo[static_cast<size_t>(i)];
-        if (info.dwCompressSize == 0 && info.dwOriginalSize == 0 && info.dwAllocSize >= dwNeedSize)
+        if (info.dwCompressSize != 0)
+        {
+            continue;
+        }
+        if (info.dwAllocSize < dwNeedSize)
+        {
+            continue;
+        }
+        if (info.dwAllocSize == dwNeedSize)
         {
             return i;
         }
+        if (static_cast<float>(info.dwAllocSize) * 0.8f > static_cast<float>(dwNeedSize))
+        {
+            continue;
+        }
+        if (info.dwAllocSize < dwMinAllocSize)
+        {
+            dwMinAllocSize = info.dwAllocSize;
+            nMinAllocIndex = i;
+        }
     }
-    return -1;
+
+    return nMinAllocIndex;
+}
+
+int CEtPackingFile::FindUnusedFileInfo(DWORD dwNeedSize) const
+{
+    return FindSuitableEmptySpace(dwNeedSize);
 }
 
 CEtFileHandle* CEtPackingFile::OpenFile(const char* szFileName, bool bOnlyCompressData)
@@ -496,8 +651,8 @@ CEtFileHandle* CEtPackingFile::OpenFile(const char* szFileName, bool bOnlyCompre
     }
 
     CEtFileHandle* pHandle = new CEtFileHandle();
-    pHandle->m_FileInfo    = info;
-    pHandle->m_pData       = pOutBuf;
+    pHandle->m_FileInfo     = info;
+    pHandle->m_pData        = pOutBuf;
     pHandle->m_dwReadOffset = 0;
     return pHandle;
 }
@@ -514,15 +669,20 @@ bool CEtPackingFile::AddFile(const char* szFileName, const void* pData, int nSiz
         return false;
     }
 
+    // Skip 0-byte files so dwOriginalSize==0 never collides with removed-slot sentinels
+    if (nSize == 0)
+    {
+        return true;
+    }
+
     uLongf compSize = ::compressBound(static_cast<uLong>(nSize));
     std::vector<char> compBuf(compSize > 0 ? compSize : 16);
-    BYTE emptyDummy = 0;
-    const Bytef* srcPtr = (nSize > 0) ? reinterpret_cast<const Bytef*>(pData) : &emptyDummy;
-    int zret = ::compress(
+    int zret = ::compress2(
         reinterpret_cast<Bytef*>(compBuf.data()),
         &compSize,
-        srcPtr,
-        static_cast<uLong>(nSize));
+        reinterpret_cast<const Bytef*>(pData),
+        static_cast<uLong>(nSize),
+        Z_BEST_SPEED);
     if (zret != Z_OK || compSize == 0)
     {
         return false;
@@ -540,7 +700,9 @@ bool CEtPackingFile::AddFile(const char* szFileName, const void* pData, int nSiz
         Remove(szNormalized);
     }
 
-    int nSlot = FindUnusedFileInfo(static_cast<DWORD>(compSize));
+    const DWORD dwSeedValue = ComputeSeedIndex(compBuf.data(), static_cast<DWORD>(compSize));
+
+    int nSlot = FindSuitableEmptySpace(static_cast<DWORD>(compSize));
     if (nSlot == -1)
     {
         SPackingFileInfo info = {};
@@ -549,8 +711,8 @@ bool CEtPackingFile::AddFile(const char* szFileName, const void* pData, int nSiz
         info.dwOriginalSize = static_cast<DWORD>(nSize);
         info.dwAllocSize    = static_cast<DWORD>(compSize);
         info.dwOffset       = m_Header.dwFileInfoOffset;
-        info.dwSeedModulo   = (compSize > 0) ? (static_cast<DWORD>(compSize) % 60) : 0;
-        info.dwSeedValue    = 0;
+        info.dwSeedValue    = dwSeedValue;
+        info.dwChecksum     = 0;
 
         m_vecFileInfo.push_back(info);
         nSlot = static_cast<int>(m_vecFileInfo.size()) - 1;
@@ -566,6 +728,11 @@ bool CEtPackingFile::AddFile(const char* szFileName, const void* pData, int nSiz
         ::SetFilePointerEx(m_hFile, zero, &endPos, FILE_CURRENT);
         m_Header.dwFileInfoOffset = endPos.LowPart;
         m_Header.bRequireHeaderWrite = 1;
+        m_Header.nFileCount = static_cast<int>(m_vecFileInfo.size());
+        if (SeekFile(0, FILE_BEGIN))
+        {
+            WriteFileBytes(&m_Header, sizeof(SPackingFileHeader));
+        }
     }
     else
     {
@@ -573,14 +740,25 @@ bool CEtPackingFile::AddFile(const char* szFileName, const void* pData, int nSiz
         strncpy_s(info.szFileName, sizeof(info.szFileName), szNormalized, _TRUNCATE);
         info.dwCompressSize = static_cast<DWORD>(compSize);
         info.dwOriginalSize = static_cast<DWORD>(nSize);
-        info.dwSeedModulo   = (compSize > 0) ? (static_cast<DWORD>(compSize) % 60) : 0;
-        info.dwSeedValue    = 0;
+        info.dwSeedValue    = dwSeedValue;
+        info.dwChecksum     = 0;
 
         if (!SeekFile(info.dwOffset, FILE_BEGIN) || !WriteFileBytes(compBuf.data(), static_cast<DWORD>(compSize)))
         {
+            info.dwCompressSize = 0;
+            info.dwOriginalSize = 0;
             return false;
         }
-        m_Header.bRequireHeaderWrite = 1;
+
+        if (!m_Header.bRequireHeaderWrite)
+        {
+            LONGLONG tableEntryOffset = static_cast<LONGLONG>(m_Header.dwFileInfoOffset) +
+                                        static_cast<LONGLONG>(nSlot) * sizeof(SPackingFileInfo);
+            if (SeekFile(tableEntryOffset, FILE_BEGIN))
+            {
+                WriteFileBytes(&info, sizeof(SPackingFileInfo));
+            }
+        }
     }
 
     InsertFileMap(nSlot);
@@ -622,17 +800,38 @@ bool CEtPackingFile::AddFile(const char* szFileName, const char* szSrcFilePath)
 
 void CEtPackingFile::MarkEntryRemoved(int nIndex)
 {
+    if (nIndex < 0 || nIndex >= static_cast<int>(m_vecFileInfo.size()))
+    {
+        return;
+    }
+
+    EraseFileMap(nIndex);
+
     SPackingFileInfo& info = m_vecFileInfo[static_cast<size_t>(nIndex)];
     info.dwCompressSize = 0;
     info.dwOriginalSize = 0;
 
-    LONGLONG tableEntryOffset = static_cast<LONGLONG>(m_Header.dwFileInfoOffset) +
-                                static_cast<LONGLONG>(nIndex) * sizeof(SPackingFileInfo);
-    if (SeekFile(tableEntryOffset, FILE_BEGIN))
+    // Only patch the table slot in-place when dwFileInfoOffset still points to the on-disk table;
+    // when bRequireHeaderWrite is set, dwFileInfoOffset has advanced into the payload area and
+    // the full table will be written atomically by WriteReserveFileInfo() / CloseFileSystem().
+    if (!m_Header.bRequireHeaderWrite)
     {
-        WriteFileBytes(&info, sizeof(SPackingFileInfo));
+        LONGLONG tableEntryOffset = static_cast<LONGLONG>(m_Header.dwFileInfoOffset) +
+                                    static_cast<LONGLONG>(nIndex) * sizeof(SPackingFileInfo);
+        if (SeekFile(tableEntryOffset, FILE_BEGIN))
+        {
+            WriteFileBytes(&info, sizeof(SPackingFileInfo));
+        }
     }
-    EraseFileMap(nIndex);
+}
+
+void CEtPackingFile::RemoveFileInfo(int nFileIndex)
+{
+    if (m_hFile == INVALID_HANDLE_VALUE || m_bReadOnly)
+    {
+        return;
+    }
+    MarkEntryRemoved(nFileIndex);
 }
 
 bool CEtPackingFile::Remove(const char* szFileName)
@@ -654,24 +853,114 @@ bool CEtPackingFile::Remove(const char* szFileName)
     return true;
 }
 
-int CEtPackingFile::ReservePatchFile(CEtFileHandle* pFile)
+int CEtPackingFile::ReservePatchFile(const SPackingFileInfo* pFileInfo)
 {
-    if (m_hFile == INVALID_HANDLE_VALUE || m_bReadOnly || !pFile || pFile->m_FileInfo.dwOriginalSize == 0)
+    if (m_hFile == INVALID_HANDLE_VALUE || m_bReadOnly || !pFileInfo ||
+        pFileInfo->dwOriginalSize == 0 || pFileInfo->dwCompressSize == 0)
     {
         return -1;
     }
 
-    SPackingFileInfo info = pFile->m_FileInfo;
+    SPackingFileInfo info = *pFileInfo;
+    char szNormalized[260] = {};
+    NormalizePath(pFileInfo->szFileName, "\\", szNormalized, sizeof(szNormalized));
+    if (szNormalized[0] == '\0')
+    {
+        return -1;
+    }
+    std::memset(info.szFileName, 0, sizeof(info.szFileName));
+    strncpy_s(info.szFileName, sizeof(info.szFileName), szNormalized, _TRUNCATE);
+
     info.dwAllocSize = info.dwCompressSize;
     info.dwOffset    = m_Header.dwFileInfoOffset;
-    m_vecFileInfo.push_back(info);
+    if (info.dwSeedValue >= ET_SEED_CNT)
+    {
+        info.dwSeedValue = 0;
+    }
 
+    m_vecFileInfo.push_back(info);
     m_Header.dwFileInfoOffset += info.dwAllocSize;
     m_Header.bRequireHeaderWrite = 1;
 
     int nIndex = static_cast<int>(m_vecFileInfo.size()) - 1;
     InsertFileMap(nIndex);
     return nIndex;
+}
+
+int CEtPackingFile::ReservePatchFile(CEtFileHandle* pFile)
+{
+    if (!pFile)
+    {
+        return -1;
+    }
+    return ReservePatchFile(&pFile->m_FileInfo);
+}
+
+bool CEtPackingFile::PatchFileIndex(CEtFileHandle* pFileHandle, int nFileIndex, bool bSaveFileInfo)
+{
+    if (m_hFile == INVALID_HANDLE_VALUE || m_bReadOnly || !pFileHandle)
+    {
+        return false;
+    }
+    if (nFileIndex < 0 || nFileIndex >= static_cast<int>(m_vecFileInfo.size()))
+    {
+        return false;
+    }
+    if (pFileHandle->m_FileInfo.dwOriginalSize == 0)
+    {
+        return true;
+    }
+    if (pFileHandle->m_FileInfo.dwCompressSize == 0 || !pFileHandle->m_pData)
+    {
+        return false;
+    }
+    if (pFileHandle->m_FileInfo.dwCompressSize > m_vecFileInfo[static_cast<size_t>(nFileIndex)].dwAllocSize)
+    {
+        return false;
+    }
+
+    if (bSaveFileInfo)
+    {
+        EraseFileMap(nFileIndex);
+
+        char szNormalized[260] = {};
+        NormalizePath(pFileHandle->m_FileInfo.szFileName, "\\", szNormalized, sizeof(szNormalized));
+        if (szNormalized[0] == '\0')
+        {
+            return false;
+        }
+
+        SPackingFileInfo& info = m_vecFileInfo[static_cast<size_t>(nFileIndex)];
+        std::memset(info.szFileName, 0, sizeof(info.szFileName));
+        strncpy_s(info.szFileName, sizeof(info.szFileName), szNormalized, _TRUNCATE);
+        info.dwCompressSize = pFileHandle->m_FileInfo.dwCompressSize;
+        info.dwOriginalSize = pFileHandle->m_FileInfo.dwOriginalSize;
+        info.dwSeedValue    = (pFileHandle->m_FileInfo.dwSeedValue < ET_SEED_CNT)
+            ? pFileHandle->m_FileInfo.dwSeedValue
+            : ComputeSeedIndex(pFileHandle->m_pData, pFileHandle->m_FileInfo.dwCompressSize);
+        info.dwChecksum     = pFileHandle->m_FileInfo.dwChecksum;
+
+        InsertFileMap(nFileIndex);
+    }
+
+    const SPackingFileInfo& slot = m_vecFileInfo[static_cast<size_t>(nFileIndex)];
+    if (!SeekFile(slot.dwOffset, FILE_BEGIN) ||
+        !WriteFileBytes(pFileHandle->m_pData, pFileHandle->m_FileInfo.dwCompressSize))
+    {
+        return false;
+    }
+
+    if (!m_Header.bRequireHeaderWrite)
+    {
+        LONGLONG tableEntryOffset = static_cast<LONGLONG>(m_Header.dwFileInfoOffset) +
+                                    static_cast<LONGLONG>(nFileIndex) * sizeof(SPackingFileInfo);
+        if (!SeekFile(tableEntryOffset, FILE_BEGIN) || !WriteFileBytes(&slot, sizeof(SPackingFileInfo)))
+        {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 bool CEtPackingFile::PatchFileData(int nFileIndex, DWORD dwOffset, const void* pData, int nSize)
@@ -727,6 +1016,16 @@ void CEtPackingFile::ChangeDir(const char* szDir)
         strcpy_s(m_szCurDir, sizeof(m_szCurDir), "\\");
         return;
     }
-    strncpy_s(m_szCurDir, sizeof(m_szCurDir), szDir, _TRUNCATE);
-    std::replace(m_szCurDir, m_szCurDir + std::strlen(m_szCurDir), '/', '\\');
+
+    std::string dir(szDir);
+    std::replace(dir.begin(), dir.end(), '/', '\\');
+    if (dir[0] != '\\')
+    {
+        dir.insert(dir.begin(), '\\');
+    }
+    if (dir.back() != '\\')
+    {
+        dir.push_back('\\');
+    }
+    strncpy_s(m_szCurDir, sizeof(m_szCurDir), dir.c_str(), _TRUNCATE);
 }

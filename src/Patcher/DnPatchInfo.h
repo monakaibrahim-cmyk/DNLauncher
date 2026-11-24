@@ -2,6 +2,24 @@
 
 #include <vector>
 
+/** @brief Initialization error codes (emInitErrorCode). */
+enum EInitErrorCode
+{
+    INIT_ERROR_NONE                             = 0,
+    INIT_ERROR_CLIENT_ALREADY_RUN               = 1,
+    INIT_ERROR_DX_VER                           = 2,
+    INIT_ERROR_SERVICE_MODULE                   = 3,
+    INIT_ERROR_REMOVE_FILE                      = 4,
+    INIT_ERROR_PATCHCONFIGLIST_DOWNLOAD         = 5,
+    INIT_ERROR_PATCHCONFIGLIST_PARSING          = 6,
+    INIT_ERROR_INTERFACE                        = 7,
+    INIT_ERROR_WEBPAGE                          = 8,
+    INIT_ERROR_SET_PATCHINFO                    = 9,
+    INIT_ERROR_SET_PARAMETER                    = 10,
+    INIT_ERROR_COMMAND_LINE                     = 11,
+    INIT_ERROR_FIRSTPATCH_THREAD_CREATE_FAILED  = 12
+};
+
 /** @brief Login endpoint entry parsed from PatchConfigList.xml. */
 struct SLoginServerInfo
 {
@@ -53,7 +71,7 @@ class CDnPatchInfo
 public:
     static CDnPatchInfo& GetInstance();
 
-    /** @brief Initializes working paths, CLI parameters, language, XML config, and versions. */
+    /** @brief Initializes working paths, CLI parameters, XML config, and versions. */
     bool Init(const TCHAR* szCmdLine = NULL);
 
     /** @brief Parses launcher CLI overrides (urlpatch:, urlversion:, homepage:, ip:, etc.). */
@@ -61,6 +79,9 @@ public:
 
     /** @brief Parses LocalURL.ini fallback patch URL if present in the client directory. */
     bool ParseLocalUrlIni(const CString& strIniPath);
+
+    /** @brief Parses optional local PatchConfig.cfg override file. */
+    bool ReadLocalPatchConfig();
 
     /** @brief Parses a PatchConfigList XML file into channel and partition descriptors. */
     bool ParsePatchConfigXml(const char* szXmlFilePath);
@@ -83,13 +104,7 @@ public:
     /** @brief Selects active channel and partition and updates effective URLs/login endpoints. */
     bool SelectChannelAndPartition(int nChannelIndex, int nPartitionIndex);
 
-    /** @brief Sets language from Win32 LANGID (English=0, Vietnamese/0x2A=10000). */
-    void SetLanguage(LANGID langId);
-
-    /** @brief Sets language from string code ("ENG" -> 0, "VNM" -> 10000). */
-    void SetLanguageByName(const CString& strLanguage);
-
-    /** @brief Loads localized resource string using current m_nLanguageOffset. */
+    /** @brief Loads English resource string for the given string ID. */
     CString GetString(UINT nBaseId) const;
 
     /** @brief Formats command-line parameters passed to DragonNest.exe / DragonNest_x64.exe. */
@@ -97,6 +112,10 @@ public:
 
     /** @brief Formats DnAutoUpdate.exe handoff parameters ("%s|%s|%d-%d") when m_nNextVersion > m_nServerVersion. */
     CString GetAutoUpdateParameters() const;
+
+    /** @brief Registers and safely closes the single-instance launcher mutex before self-patch restart. */
+    void SetInstanceMutex(HANDLE hMutex);
+    void ReleaseInstanceMutex();
 
     /** @brief Checks if the OS is 64-bit capable via IsWow64Process. */
     static bool Is64BitOS();
@@ -111,11 +130,11 @@ public:
     CString m_strLoginIp;
     WORD m_wLoginPort;
     CString m_strLoginPortList;
-    CString m_strLanguageParam;
     CString m_strCustomChannel;
     CString m_strCustomConfig;
+    CString m_strOriginalCmdLine;
+    CString m_strPassThroughArgs;
 
-    int m_nLanguageOffset;
     int m_nClientVersion;
     int m_nServerVersion;
     int m_nNextVersion;
@@ -131,6 +150,7 @@ public:
     BOOL m_bEnablePatchVersionCheck;
 
     std::vector<SChannelListData> m_vecChannelList;
+    std::vector<int> m_vecSkipVersion;
 
 private:
     CDnPatchInfo();
@@ -139,9 +159,18 @@ private:
     CDnPatchInfo& operator=(const CDnPatchInfo&) = delete;
 
     static CString EnsureTrailingSlash(const CString& strUrl);
+    static CString EnsureTrailingBackslash(const CString& strPath);
     static CString Utf8ToWide(const char* szText);
-    static int ParseVersionBuffer(const char* pData, DWORD dwSize, int& nOutVersion, int& nOutModule);
+    static int ParseVersionBuffer(
+        const char* pData,
+        DWORD dwSize,
+        int& nOutVersion,
+        int& nOutModule,
+        int* pOutNextVersion = NULL,
+        std::vector<int>* pOutSkipVersions = NULL);
     bool DownloadSmallFile(const CString& strUrl, const CString& strLocalPath);
+
+    HANDLE m_hInstanceMutex;
 };
 
 // ---------------------------------------------------------------------------

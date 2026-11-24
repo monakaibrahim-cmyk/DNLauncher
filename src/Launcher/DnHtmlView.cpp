@@ -83,7 +83,7 @@ void CDnHtmlView::OnNavigateError(LPCTSTR lpszURL, LPCTSTR lpszFrame, DWORD dwEr
     UNREFERENCED_PARAMETER(dwError);
     if (pbCancel != NULL)
     {
-        *pbCancel = FALSE;
+        *pbCancel = TRUE;
     }
 }
 

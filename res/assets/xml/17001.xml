@@ -31,7 +31,4 @@
     <ContrlListData RectPos="530.15.630.36" ImgPath="" Type="1" Name="[26] Text_Static_HomepageLink" Enum="28" />
     <ContrlListData RectPos="20.450.88.467" ImgPath="" Type="1" Name="[27] Text_Static_TotalFile" Enum="29" />
     <ContrlListData RectPos="20.493.88.510" ImgPath="" Type="1" Name="[28] Text_Static_CurrentFile" Enum="30" />
-    <ContrlListData RectPos="400.11.425.29" ImgPath="" Type="0" Name="[29] Btn_SGP" Enum="31" />
-    <ContrlListData RectPos="435.11.460.29" ImgPath="" Type="0" Name="[30] Btn_VNM" Enum="32" />
-    <ContrlListData RectPos="231.12.394.29" ImgPath="" Type="1" Name="[31] Text_Static_SelectLanguage" Enum="33" />
 </document>

@@ -10,20 +10,12 @@ set(CMAKE_MFC_FLAG 1) # Static MFC (/MT)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_VS_GLOBALS "VcpkgEnabled=false")
 
-set(DNLAUNCHER_REGION "SG" CACHE STRING "Target regional publisher build (SG, US, TWN, KOR, CHN, JPN, THAI, IDN, RUS, EU, BASE)")
-set_property(CACHE DNLAUNCHER_REGION PROPERTY STRINGS SG US TWN KOR CHN JPN THAI IDN RUS EU BASE)
-
 add_compile_definitions(
     WIN32
     _WINDOWS
     UNICODE
     _UNICODE
-    _${DNLAUNCHER_REGION}
 )
-
-enable_testing()
-
-find_package(Python3 COMPONENTS Interpreter)
 
 # Vendored third-party libraries (zlib, libpng, libjpeg, CxImage, TinyXML)
 add_subdirectory(vendor)
@@ -83,8 +75,6 @@ add_library(DnLauncherCore STATIC
     src/Launcher/DnFIrstPatchDlg.h
     src/Launcher/DnLauncherDlg.cpp
     src/Launcher/DnLauncherDlg.h
-    src/Launcher/DnLauncherDlgSG.cpp
-    src/Launcher/DnLauncherDlgSG.h
 )
 target_include_directories(DnLauncherCore PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"

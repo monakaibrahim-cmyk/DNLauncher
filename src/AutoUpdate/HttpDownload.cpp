@@ -1,8 +1,8 @@
 #include "stdafx.h"
 #include "HttpDownload.h"
 #include "../Common/MD5Checksum.h"
-#include <urlmon.h>
 #include <mmsystem.h>
+#include <string>
 
 CHttpDownload g_HttpDownload;
 
@@ -48,6 +48,7 @@ CHttpDownload::CHttpDownload()
     , m_fDownloadRate(0.0f)
     , m_fPercent(0.0f)
     , m_bStop(FALSE)
+    , m_bPaused(FALSE)
 {
 }
 
@@ -56,22 +57,52 @@ CHttpDownload::CHttpDownload()
 // ---------------------------------------------------------------------------
 CHttpDownload::~CHttpDownload()
 {
+    RequestStop();
     Reset();
+}
+
+void CHttpDownload::SetActiveHandle(HINTERNET hFile)
+{
+    ScopeLock<CSyncLock> lock(m_csHandle);
+    m_hInternetFile = hFile;
+}
+
+void CHttpDownload::CloseActiveHandle()
+{
+    HINTERNET hToClose = NULL;
+    {
+        ScopeLock<CSyncLock> lock(m_csHandle);
+        hToClose = m_hInternetFile;
+        m_hInternetFile = NULL;
+    }
+    if (hToClose != NULL) {
+        ::InternetCloseHandle(hToClose);
+    }
+}
+
+void CHttpDownload::RequestStop()
+{
+    ::InterlockedExchange(&m_bStop, TRUE);
+    ::InterlockedExchange(&m_bPaused, FALSE);
+    CloseActiveHandle();
+}
+
+void CHttpDownload::SetPaused(BOOL bPaused)
+{
+    ::InterlockedExchange(&m_bPaused, bPaused ? TRUE : FALSE);
 }
 
 void CHttpDownload::Reset()
 {
-    if (m_hInternetFile != NULL) {
-        ::InternetCloseHandle(m_hInternetFile);
-        m_hInternetFile = NULL;
-    }
+    CloseActiveHandle();
     m_fDownloadRate    = 0.0f;
     m_fPercent         = 0.0f;
     m_dwTempFileLength = 0;
     m_dwContentLength  = 0;
     m_dwTotalFileSize  = 0;
     m_dwReadSize       = 0;
-    m_bStop            = FALSE;
+    ::InterlockedExchange(&m_bStop, FALSE);
+    ::InterlockedExchange(&m_bPaused, FALSE);
 }
 
 // ---------------------------------------------------------------------------
@@ -79,91 +110,131 @@ void CHttpDownload::Reset()
 // ---------------------------------------------------------------------------
 DWORD CHttpDownload::GetHttpFileSize(HINTERNET hSession, CString strUrl)
 {
-    if (hSession == NULL || strUrl.IsEmpty()) {
+    if (hSession == NULL || strUrl.IsEmpty() || m_bStop) {
         return 0;
     }
 
     HINTERNET hFile = ::InternetOpenUrl(
         hSession,
         strUrl,
-        NULL,
-        0,
-        INTERNET_FLAG_RELOAD | INTERNET_FLAG_DONT_CACHE,
+        _T("Cache-Control: no-cache\r\nPragma: no-cache\r\n"),
+        ~0UL,
+        INTERNET_FLAG_RELOAD | INTERNET_FLAG_DONT_CACHE | INTERNET_FLAG_PRAGMA_NOCACHE,
         0);
     if (hFile == NULL) {
         return 0;
     }
 
-    TCHAR szStatusCode[32] = { 0 };
-    DWORD dwStatusSize = sizeof(szStatusCode);
-    DWORD dwIndex = 0;
-    if (::HttpQueryInfo(hFile, HTTP_QUERY_STATUS_CODE, szStatusCode, &dwStatusSize, &dwIndex)) {
-        int nStatus = _ttoi(szStatusCode);
-        if (nStatus >= 400) {
-            ::InternetCloseHandle(hFile);
-            return 0;
-        }
+    SetActiveHandle(hFile);
+
+    DWORD dwStatus = 0;
+    DWORD dwStatusSize = sizeof(dwStatus);
+    if (!::HttpQueryInfo(hFile, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &dwStatus, &dwStatusSize, NULL) ||
+        dwStatus < 200 || dwStatus >= 300) {
+        SetActiveHandle(NULL);
+        ::InternetCloseHandle(hFile);
+        return 0;
     }
 
     TCHAR szContentLen[64] = { 0 };
     DWORD dwLenSize = sizeof(szContentLen);
-    dwIndex = 0;
+    DWORD dwIndex = 0;
     DWORD dwFileSize = 0;
     if (::HttpQueryInfo(hFile, HTTP_QUERY_CONTENT_LENGTH, szContentLen, &dwLenSize, &dwIndex)) {
-        dwFileSize = static_cast<DWORD>(_ttoi(szContentLen));
+        dwFileSize = static_cast<DWORD>(_ttoi64(szContentLen));
     }
 
+    SetActiveHandle(NULL);
     ::InternetCloseHandle(hFile);
     return dwFileSize;
 }
 
+BOOL CHttpDownload::FetchMd5String(const CString& strMd5Url, CString& strOutHex)
+{
+    strOutHex.Empty();
+    if (m_bStop || strMd5Url.IsEmpty()) {
+        return FALSE;
+    }
+
+    HINTERNET hSession = ::InternetOpen(_T("DNAutoUpdate"), INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
+    if (hSession == NULL) {
+        return FALSE;
+    }
+
+    HINTERNET hUrl = ::InternetOpenUrl(
+        hSession,
+        strMd5Url,
+        _T("Cache-Control: no-cache\r\nPragma: no-cache\r\n"),
+        ~0UL,
+        INTERNET_FLAG_RELOAD | INTERNET_FLAG_DONT_CACHE | INTERNET_FLAG_PRAGMA_NOCACHE,
+        0);
+    if (hUrl == NULL) {
+        ::InternetCloseHandle(hSession);
+        return FALSE;
+    }
+
+    SetActiveHandle(hUrl);
+
+    DWORD dwStatus = 0;
+    DWORD dwStatusLen = sizeof(dwStatus);
+    if (!::HttpQueryInfo(hUrl, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &dwStatus, &dwStatusLen, NULL) ||
+        dwStatus < 200 || dwStatus >= 300) {
+        SetActiveHandle(NULL);
+        ::InternetCloseHandle(hUrl);
+        ::InternetCloseHandle(hSession);
+        return FALSE;
+    }
+
+    char szBuf[256] = { 0 };
+    DWORD dwRead = 0;
+    std::string raw;
+    while (!m_bStop && ::InternetReadFile(hUrl, szBuf, sizeof(szBuf) - 1, &dwRead) && dwRead > 0) {
+        raw.append(szBuf, dwRead);
+        if (raw.size() >= 256) break;
+    }
+
+    SetActiveHandle(NULL);
+    ::InternetCloseHandle(hUrl);
+    ::InternetCloseHandle(hSession);
+
+    if (m_bStop) {
+        return FALSE;
+    }
+
+    CString strRemoteMd5(raw.c_str());
+    strRemoteMd5.Trim();
+    int nSep = strRemoteMd5.FindOneOf(_T(" \t\r\n"));
+    if (nSep >= 0) {
+        strRemoteMd5 = strRemoteMd5.Left(nSep);
+    }
+    if (strRemoteMd5.GetLength() != 32) {
+        return FALSE;
+    }
+
+    strOutHex = strRemoteMd5;
+    return TRUE;
+}
+
 // ---------------------------------------------------------------------------
 // 0x004018D0: CHttpDownload::CheckMD5
-// Downloads <m_strUrl>.MD5 and compares with CMD5Checksum::GetMD5(m_strDownloadFilePath).
+// Downloads <m_strUrl>.MD5 (with .md5 lowercase fallback) and compares with CMD5Checksum.
 // ---------------------------------------------------------------------------
 BOOL CHttpDownload::CheckMD5()
 {
-    CString strMd5Url  = m_strUrl + _T(".MD5");
-    CString strMd5Path = m_strDownloadFilePath + _T(".MD5");
+    const CString strMd5UrlUpper = m_strUrl + _T(".MD5");
+    const CString strMd5UrlLower = m_strUrl + _T(".md5");
+    CString strRemoteMd5;
 
-    DelFile(strMd5Path);
-
-    HRESULT hr = E_FAIL;
-    for (int nTry = 0; nTry < 3; ++nTry) {
-        ::DeleteUrlCacheEntry(strMd5Url);
-        hr = ::URLDownloadToFile(NULL, strMd5Url, strMd5Path, 0, NULL);
-        if (SUCCEEDED(hr) && ::GetFileAttributes(strMd5Path) != INVALID_FILE_ATTRIBUTES) {
+    BOOL bFetched = FALSE;
+    for (int nTry = 0; nTry < 3 && !m_bStop; ++nTry) {
+        if (FetchMd5String(strMd5UrlUpper, strRemoteMd5) || FetchMd5String(strMd5UrlLower, strRemoteMd5)) {
+            bFetched = TRUE;
             break;
         }
     }
 
-    if (FAILED(hr) || ::GetFileAttributes(strMd5Path) == INVALID_FILE_ATTRIBUTES) {
+    if (!bFetched) {
         return FALSE;
-    }
-
-    CFile fileMd5;
-    if (!fileMd5.Open(strMd5Path, CFile::modeRead | CFile::shareDenyNone)) {
-        DelFile(strMd5Path);
-        return FALSE;
-    }
-
-    ULONGLONG ullLen = fileMd5.GetLength();
-    if (ullLen == 0 || ullLen > 1024) {
-        fileMd5.Close();
-        DelFile(strMd5Path);
-        return FALSE;
-    }
-
-    char szBuf[1025] = { 0 };
-    UINT uRead = fileMd5.Read(szBuf, static_cast<UINT>(ullLen));
-    fileMd5.Close();
-    DelFile(strMd5Path);
-
-    szBuf[uRead] = '\0';
-    CString strRemoteMd5(szBuf);
-    strRemoteMd5.Trim();
-    if (strRemoteMd5.GetLength() > 32) {
-        strRemoteMd5 = strRemoteMd5.Left(32);
     }
 
     CString strLocalMd5 = CMD5Checksum::GetMD5(m_strDownloadFilePath);
@@ -175,10 +246,17 @@ BOOL CHttpDownload::CheckMD5()
 // ---------------------------------------------------------------------------
 int CHttpDownload::DownloadFile(HINTERNET hSession, CString strUrl, CString strSavePath)
 {
+    if (m_bStop) {
+        return DOWNLOAD_STOPPED;
+    }
+
     m_strUrl              = strUrl;
     m_strDownloadFilePath = strSavePath + _T(".tmp");
 
     DWORD dwHttpFileSize = GetHttpFileSize(hSession, strUrl);
+    if (m_bStop) {
+        return DOWNLOAD_STOPPED;
+    }
     if (dwHttpFileSize == 0) {
         return DOWNLOAD_ERROR;
     }
@@ -219,40 +297,53 @@ int CHttpDownload::DownloadFile(HINTERNET hSession, CString strUrl, CString strS
     // If the .tmp file has not yet reached the full size, stream remaining bytes via HTTP Range
     if (m_dwTempFileLength < dwHttpFileSize) {
         CString strHeader;
-        strHeader.Format(
-            _T("Range:bytes=%d-\r\nCache-Control:no-cache\r\nPragma:no-cache"),
-            m_dwTempFileLength);
+        if (m_dwTempFileLength > 0) {
+            strHeader.Format(
+                _T("Range:bytes=%lu-\r\nCache-Control:no-cache\r\nPragma:no-cache\r\n"),
+                m_dwTempFileLength);
+        } else {
+            strHeader = _T("Cache-Control:no-cache\r\nPragma:no-cache\r\n");
+        }
 
-        m_hInternetFile = ::InternetOpenUrl(
+        HINTERNET hFile = ::InternetOpenUrl(
             hSession,
             m_strUrl,
             strHeader,
             static_cast<DWORD>(strHeader.GetLength()),
             INTERNET_FLAG_RELOAD | INTERNET_FLAG_DONT_CACHE | INTERNET_FLAG_PRAGMA_NOCACHE,
             0);
-        if (m_hInternetFile == NULL) {
+        if (hFile == NULL) {
             fileTemp.Close();
-            return DOWNLOAD_ERROR;
+            return m_bStop ? DOWNLOAD_STOPPED : DOWNLOAD_ERROR;
         }
 
-        TCHAR szStatusCode[32] = { 0 };
-        DWORD dwStatusSize = sizeof(szStatusCode);
-        DWORD dwIndex = 0;
-        if (::HttpQueryInfo(m_hInternetFile, HTTP_QUERY_STATUS_CODE, szStatusCode, &dwStatusSize, &dwIndex)) {
-            int nStatus = _ttoi(szStatusCode);
-            if (nStatus >= 400) {
-                fileTemp.Close();
-                ::InternetCloseHandle(m_hInternetFile);
-                m_hInternetFile = NULL;
-                return DOWNLOAD_ERROR;
+        SetActiveHandle(hFile);
+
+        DWORD dwStatus = 0;
+        DWORD dwStatusSize = sizeof(dwStatus);
+        if (!::HttpQueryInfo(hFile, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &dwStatus, &dwStatusSize, NULL) ||
+            dwStatus < 200 || dwStatus >= 400) {
+            fileTemp.Close();
+            SetActiveHandle(NULL);
+            ::InternetCloseHandle(hFile);
+            if (dwStatus == 416) {
+                DelFile(m_strDownloadFilePath);
             }
+            return m_bStop ? DOWNLOAD_STOPPED : DOWNLOAD_ERROR;
+        }
+
+        // If server ignored Range and returned 200 OK, overwrite .tmp from byte 0
+        if (dwStatus == 200 && m_dwTempFileLength > 0) {
+            fileTemp.SeekToBegin();
+            fileTemp.SetLength(0);
+            m_dwTempFileLength = 0;
         }
 
         TCHAR szContentLen[64] = { 0 };
         DWORD dwLenSize = sizeof(szContentLen);
-        dwIndex = 0;
-        if (::HttpQueryInfo(m_hInternetFile, HTTP_QUERY_CONTENT_LENGTH, szContentLen, &dwLenSize, &dwIndex)) {
-            m_dwContentLength = static_cast<DWORD>(_ttoi(szContentLen));
+        DWORD dwIndex = 0;
+        if (::HttpQueryInfo(hFile, HTTP_QUERY_CONTENT_LENGTH, szContentLen, &dwLenSize, &dwIndex)) {
+            m_dwContentLength = static_cast<DWORD>(_ttoi64(szContentLen));
         } else {
             m_dwContentLength = dwHttpFileSize - m_dwTempFileLength;
         }
@@ -267,25 +358,31 @@ int CHttpDownload::DownloadFile(HINTERNET hSession, CString strUrl, CString strS
         DWORD dwBytesInTick = 0;
 
         while (!m_bStop) {
+            while (m_bPaused && !m_bStop) {
+                ::Sleep(50);
+            }
+            if (m_bStop) {
+                break;
+            }
+
             DWORD dwAvail = 0;
-            if (!::InternetQueryDataAvailable(m_hInternetFile, &dwAvail, 0, 0)) {
+            if (!::InternetQueryDataAvailable(hFile, &dwAvail, 0, 0)) {
                 fileTemp.Close();
-                ::InternetCloseHandle(m_hInternetFile);
-                m_hInternetFile = NULL;
-                return DOWNLOAD_ERROR;
+                SetActiveHandle(NULL);
+                ::InternetCloseHandle(hFile);
+                return m_bStop ? DOWNLOAD_STOPPED : DOWNLOAD_ERROR;
+            }
+            if (dwAvail == 0) {
+                break;
             }
 
             DWORD dwToRead = (dwAvail > sizeof(byBuffer)) ? sizeof(byBuffer) : dwAvail;
-            if (dwToRead == 0) {
-                dwToRead = sizeof(byBuffer);
-            }
-
             DWORD dwBytesRead = 0;
-            if (!::InternetReadFile(m_hInternetFile, byBuffer, dwToRead, &dwBytesRead)) {
+            if (!::InternetReadFile(hFile, byBuffer, dwToRead, &dwBytesRead)) {
                 fileTemp.Close();
-                ::InternetCloseHandle(m_hInternetFile);
-                m_hInternetFile = NULL;
-                return DOWNLOAD_ERROR;
+                SetActiveHandle(NULL);
+                ::InternetCloseHandle(hFile);
+                return m_bStop ? DOWNLOAD_STOPPED : DOWNLOAD_ERROR;
             }
 
             if (dwBytesRead == 0) {
@@ -309,8 +406,8 @@ int CHttpDownload::DownloadFile(HINTERNET hSession, CString strUrl, CString strS
         }
 
         fileTemp.Close();
-        ::InternetCloseHandle(m_hInternetFile);
-        m_hInternetFile = NULL;
+        SetActiveHandle(NULL);
+        ::InternetCloseHandle(hFile);
 
         if (m_bStop) {
             return DOWNLOAD_STOPPED;
@@ -322,10 +419,10 @@ int CHttpDownload::DownloadFile(HINTERNET hSession, CString strUrl, CString strS
         m_fPercent        = 100.0f;
     }
 
-    // Verify .MD5 sidecar before committing .tmp -> final path (0x00401690)
+    // Verify .MD5/.md5 sidecar before committing .tmp -> final path (0x00401690)
     if (!CheckMD5()) {
         DelFile(m_strDownloadFilePath);
-        return DOWNLOAD_ERROR;
+        return m_bStop ? DOWNLOAD_STOPPED : DOWNLOAD_ERROR;
     }
 
     DelFile(strSavePath);

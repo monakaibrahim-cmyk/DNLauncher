@@ -17,19 +17,24 @@ class CEtPackingFile;
 enum EPatchStatusState
 {
     PATCH_STATE_NONE                 = 0,
-    PATCH_STATE_CONNECTING           = 1,  // IDS 1005
-    PATCH_STATE_VERSION_FAILED       = 2,  // IDS 1006
-    PATCH_STATE_DOWNLOADING          = 3,  // IDS 1007
-    PATCH_STATE_VERIFYING            = 4,  // IDS 1008
-    PATCH_STATE_PREPARING            = 5,  // IDS 1009
-    PATCH_STATE_DELETING             = 6,  // IDS 1010
-    PATCH_STATE_APPLYING             = 7,  // IDS 1011
-    PATCH_STATE_APPLY_FAILED         = 8,  // IDS 1012
+    PATCH_STATE_CONNECTING           = 1,  // IDS 1005: Verifying patch version…
+    PATCH_STATE_VERSION_FAILED       = 2,  // IDS 1006: Failed to verify patch version.
+    PATCH_STATE_DOWNLOADING          = 3,  // IDS 1007: Downloading patch data…
+    PATCH_STATE_DOWNLOAD_FAILED      = 4,  // IDS 1008: Failed to download patch data.
+    PATCH_STATE_MD5_CHECK            = 5,  // IDS 1009: Checking patch data…
+    PATCH_STATE_MD5_CHECK_FAILED     = 6,  // IDS 1010: Failed to check patch data.
+    PATCH_STATE_APPLYING             = 7,  // IDS 1011: Installing patch data…
+    PATCH_STATE_APPLY_FAILED         = 8,  // IDS 1012: Failed to install patch data.
     PATCH_STATE_STEP_DONE            = 9,  // -1
-    PATCH_STATE_COMPLETE             = 10, // IDS 1014
+    PATCH_STATE_COMPLETE             = 10, // IDS 1014: Patch process completed.
     PATCH_STATE_LAUNCHER_RESTARTING  = 11, // -1
-    PATCH_STATE_FAILED               = 12, // IDS 1015
-    PATCH_STATE_TERMINATED           = 13  // IDS 1016
+    PATCH_STATE_FAILED               = 12, // IDS 1015: Patch process failed.
+    PATCH_STATE_TERMINATED           = 13, // IDS 1016: Patch process cancelled.
+
+    // Legacy aliases preserved for source compatibility
+    PATCH_STATE_VERIFYING            = PATCH_STATE_DOWNLOAD_FAILED,
+    PATCH_STATE_PREPARING            = PATCH_STATE_MD5_CHECK,
+    PATCH_STATE_DELETING             = PATCH_STATE_MD5_CHECK_FAILED
 };
 
 /**
@@ -84,6 +89,9 @@ public:
     /** @brief Downloads strUrl to strDestPath using WinINet with .tmp resume and MD5 verification. */
     bool URLDownload(const CString& strUrl, const CString& strDestPath);
 
+    /** @brief Downloads strUrl directly to strDestPath without MD5 sidecar (for PatchXXXXXXXX.txt). */
+    bool DownloadFileDirect(const CString& strUrl, const CString& strDestPath);
+
     /** @brief Applies an already downloaded Patch%08d.pak + Patch%08d.txt pair to client archives. */
     int ApplyPakPatch(int nPatchVersion);
 
@@ -102,28 +110,32 @@ protected:
     struct SReservedPatchEntry
     {
         size_t nPakIndex;
-        int    nHandleIndex;
+        int    nPatchFileIndex;
         int    nReservedSlot;
     };
 
     void PostStatus(EPatchStatusState state);
     void ResetProgress(LONGLONG nCurrent = 0, LONGLONG nTotal = 0);
+    void SetActiveHttpHandles(HINTERNET hSession, HINTERNET hUrl);
+    void CloseActiveHttpHandles();
     int  BeginPatch();
     bool DownloadPatch(int nPatchVersion);
     bool FetchMd5Digest(const CString& strMd5Url, CString& strOutHex);
+    bool VerifyFileMd5(const CString& strUrl, const CString& strLocalFile);
     bool QueryRemoteFileSize(HINTERNET hSession, const CString& strUrl, LONGLONG& nOutSize);
     bool LoadPatchTxt(const CString& strTxtPath);
 
     bool OpenResourcePaks();
     void CloseResourcePaks();
-    bool ApplyDeleteList();
-    bool ApplyPatchList(CEtPackingFile& patchPak);
-    int  ApplyCopyList(CEtPackingFile& patchPak);
-    CEtPackingFile* FindOrCreateWritablePak();
+    bool ApplyDeleteList(int& nCurCount, int nTotalCount);
+    bool ApplyPatchList(CEtPackingFile& patchPak, int& nCurCount, int nTotalCount);
+    int  ApplyCopyList(CEtPackingFile& patchPak, int& nCurCount, int nTotalCount);
+    int  FindSmallestWritablePakIndex();
     bool IsInCopyList(const char* szFileName) const;
 
     static CStringA ToAnsi(const CString& str);
     static void EnsureParentDirectoriesA(const char* szFilePath);
+    static bool DeleteDirectoryRecursiveA(const char* szDirPath);
     static bool WaitForFileRemove(const TCHAR* szFilePath, int nRetries = 10);
 
 protected:
@@ -134,6 +146,10 @@ protected:
 
     mutable CSyncLock m_csProgress;
     SPatchProgressInfo m_Progress;
+
+    CSyncLock m_csHttp;
+    HINTERNET m_hActiveSession;
+    HINTERNET m_hActiveUrl;
 
     std::vector<CEtPackingFile*> m_vecPackingFile;
     std::vector<std::string>     m_vecDeleteList;
